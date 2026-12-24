@@ -1,0 +1,9 @@
+﻿node_modules/
+.env
+.env.local
+database.sqlite
+src/database.sqlite
+uploads/
+dist/
+*.log
+.DS_Store
