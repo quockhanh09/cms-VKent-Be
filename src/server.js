@@ -26,6 +26,8 @@ const notificationRoutes = require('./routes/notifications');
 const documentRoutes = require('./routes/documents');
 const staffRoutes = require('./routes/staff');
 const hrRoutes = require('./routes/hr');
+const attendanceRoutes = require('./routes/attendance');
+const financeRoutes = require('./routes/finance');
 const modulePermissionRoutes = require('./routes/modulePermissions');
 const auditRoutes = require('./routes/audit');
 
@@ -38,6 +40,8 @@ app.use('/api/notifications', notificationRoutes);
 app.use('/api/documents', documentRoutes);
 app.use('/api/staff', staffRoutes);
 app.use('/api/hr', hrRoutes);
+app.use('/api/attendance', attendanceRoutes);
+app.use('/api/finance', financeRoutes);
 app.use('/api/module-permissions', modulePermissionRoutes);
 app.use('/api/audit', auditRoutes);
 

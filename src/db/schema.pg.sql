@@ -146,6 +146,19 @@ CREATE INDEX IF NOT EXISTS idx_documents_uploaded ON documents(uploaded_by);
 CREATE INDEX IF NOT EXISTS idx_audit_logs_user ON audit_logs(user_id);
 CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(created_at);
 
+CREATE TABLE IF NOT EXISTS user_attendance (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  work_date DATE NOT NULL,
+  check_in TIMESTAMPTZ,
+  check_out TIMESTAMPTZ,
+  status TEXT DEFAULT 'present',
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW(),
+  UNIQUE (user_id, work_date)
+);
+CREATE INDEX IF NOT EXISTS idx_user_attendance_user_date ON user_attendance(user_id, work_date DESC);
+
 CREATE TABLE IF NOT EXISTS VkStaff (
   id SERIAL PRIMARY KEY,
   full_name TEXT NOT NULL,
