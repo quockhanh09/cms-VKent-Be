@@ -5,7 +5,7 @@ const corsOrigins = (process.env.CORS_ORIGIN || '')
   .split(',')
   .map((origin) => origin.trim())
   .filter(Boolean);
-const defaultOrigins = ['http://localhost:5173', 'http://localhost:5199', 'https://vkent-fe.vercel.app'];
+const defaultOrigins = ['http://localhost:5173', 'http://localhost:5199', 'https://cms-v-kent-fe.vercel.app'];
 const allowedOrigins = Array.from(new Set([...corsOrigins, ...defaultOrigins]));
 
 module.exports = {
