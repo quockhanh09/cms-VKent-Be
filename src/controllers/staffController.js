@@ -1,17 +1,29 @@
-const { supabase } = require('../db/db');
+const { pool } = require('../db/db');
 
 async function listStaff(req, res, next) {
   try {
     const { search, dept, status } = req.query;
-    let query = supabase.from('VkStaff').select('*, users(username)').order('created_at', { ascending: false });
+    let params = [];
+    let sql = `SELECT v.*, u.username AS linked_username FROM VkStaff v LEFT JOIN users u ON u.id = v.user_id WHERE 1=1`;
+    let idx = 1;
     if (search) {
-      query = query.or(`full_name.ilike.%${search}%,role.ilike.%${search}%,dept.ilike.%${search}%`);
+      sql += ` AND (v.full_name ILIKE $${idx} OR v.role ILIKE $${idx} OR v.dept ILIKE $${idx})`;
+      params.push(`%${search}%`);
+      idx++;
     }
-    if (dept) query = query.eq('dept', dept);
-    if (status) query = query.eq('status', status);
-    const { data } = await query;
-    const mapped = (data || []).map((s) => ({ ...s, linked_username: s.users?.username }));
-    res.json({ success: true, data: mapped });
+    if (dept) {
+      sql += ` AND v.dept = $${idx}`;
+      params.push(dept);
+      idx++;
+    }
+    if (status) {
+      sql += ` AND v.status = $${idx}`;
+      params.push(status);
+      idx++;
+    }
+    sql += ` ORDER BY v.created_at DESC`;
+    const { rows } = await pool.query(sql, params);
+    res.json({ success: true, data: rows });
   } catch (err) {
     next(err);
   }
@@ -20,8 +32,8 @@ async function listStaff(req, res, next) {
 async function getStaff(req, res, next) {
   try {
     const id = parseInt(req.params.id, 10);
-    const { data: staff } = await supabase.from('VkStaff').select('*').eq('id', id).limit(1);
-    const s = staff?.[0];
+    const { rows } = await pool.query('SELECT * FROM VkStaff WHERE id = $1', [id]);
+    const s = rows[0];
     if (!s) {
       return res.status(404).json({ success: false, message: 'Không tìm thấy nhân sự' });
     }
@@ -34,23 +46,30 @@ async function getStaff(req, res, next) {
 async function createStaff(req, res, next) {
   try {
     const { full_name, role, dept, email, phone, status } = req.body;
-    if (!full_name) {
+    if (!full_name || !String(full_name).trim()) {
       return res.status(400).json({ success: false, message: 'Vui lòng nhập họ tên' });
     }
     const now = new Date().toISOString();
-    const { data: newStaff } = await supabase.from('VkStaff').insert({
-      full_name,
-      role: role || null,
-      dept: dept || null,
-      email: email || null,
-      phone: phone || null,
-      status: status || 'Thử việc',
-      created_at: now,
-      updated_at: now,
-    }).select('id').limit(1);
-    res.status(201).json({ success: true, message: 'Thêm nhân sự thành công', data: { id: newStaff?.[0]?.id } });
+    const { rows } = await pool.query(
+      `INSERT INTO VkStaff (full_name, role, dept, email, phone, status, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $7) RETURNING id`,
+      [
+        String(full_name).trim(),
+        role || null,
+        dept || null,
+        email || null,
+        phone || null,
+        status || 'Thử việc',
+        now,
+      ]
+    );
+    if (!rows || rows.length === 0) {
+      return res.status(500).json({ success: false, message: 'Thêm nhân sự thất bại' });
+    }
+    res.status(201).json({ success: true, message: 'Thêm nhân sự thành công', data: { id: rows[0].id } });
   } catch (err) {
-    next(err);
+    console.error('createStaff error:', err.message);
+    return res.status(500).json({ success: false, message: 'Thêm nhân sự thất bại: ' + err.message });
   }
 }
 
@@ -58,17 +77,32 @@ async function updateStaff(req, res, next) {
   try {
     const id = parseInt(req.params.id, 10);
     const { full_name, role, dept, email, phone, status, user_id } = req.body;
-    const updateData = { updated_at: new Date().toISOString() };
-    if (full_name !== undefined) updateData.full_name = full_name;
-    if (role !== undefined) updateData.role = role;
-    if (dept !== undefined) updateData.dept = dept;
-    if (email !== undefined) updateData.email = email;
-    if (phone !== undefined) updateData.phone = phone;
-    if (status !== undefined) updateData.status = status;
-    if (user_id !== undefined) updateData.user_id = user_id;
-    await supabase.from('VkStaff').update(updateData).eq('id', id);
+    const updateFields = [];
+    const params = [];
+    let idx = 1;
+    if (full_name !== undefined) { updateFields.push(`full_name = $${idx++}`); params.push(String(full_name).trim()); }
+    if (role !== undefined) { updateFields.push(`role = $${idx++}`); params.push(role || null); }
+    if (dept !== undefined) { updateFields.push(`dept = $${idx++}`); params.push(dept || null); }
+    if (email !== undefined) { updateFields.push(`email = $${idx++}`); params.push(email || null); }
+    if (phone !== undefined) { updateFields.push(`phone = $${idx++}`); params.push(phone || null); }
+    if (status !== undefined) { updateFields.push(`status = $${idx++}`); params.push(status || null); }
+    if (user_id !== undefined) { updateFields.push(`user_id = $${idx++}`); params.push(user_id || null); }
+    if (updateFields.length === 0) {
+      return res.status(400).json({ success: false, message: 'Không có dữ liệu để cập nhật' });
+    }
+    updateFields.push(`updated_at = $${idx++}`);
+    params.push(new Date().toISOString());
+    params.push(id);
+    const { rows } = await pool.query(
+      `UPDATE VkStaff SET ${updateFields.join(', ')} WHERE id = $${idx} RETURNING id`,
+      params
+    );
+    if (!rows || rows.length === 0) {
+      return res.status(404).json({ success: false, message: 'Không tìm thấy nhân sự' });
+    }
     res.json({ success: true, message: 'Cập nhật nhân sự thành công' });
   } catch (err) {
+    console.error('updateStaff error:', err.message);
     next(err);
   }
 }
@@ -76,7 +110,10 @@ async function updateStaff(req, res, next) {
 async function deleteStaff(req, res, next) {
   try {
     const id = parseInt(req.params.id, 10);
-    await supabase.from('VkStaff').delete().eq('id', id);
+    const { rows } = await pool.query('DELETE FROM VkStaff WHERE id = $1 RETURNING id', [id]);
+    if (!rows || rows.length === 0) {
+      return res.status(404).json({ success: false, message: 'Không tìm thấy nhân sự' });
+    }
     res.json({ success: true, message: 'Xóa nhân sự thành công' });
   } catch (err) {
     next(err);
@@ -87,7 +124,13 @@ async function linkUser(req, res, next) {
   try {
     const staffId = parseInt(req.params.id, 10);
     const { user_id } = req.body;
-    await supabase.from('VkStaff').update({ user_id: user_id || null, updated_at: new Date().toISOString() }).eq('id', staffId);
+    const { rows } = await pool.query(
+      'UPDATE VkStaff SET user_id = $1, updated_at = $2 WHERE id = $3 RETURNING id',
+      [user_id || null, new Date().toISOString(), staffId]
+    );
+    if (!rows || rows.length === 0) {
+      return res.status(404).json({ success: false, message: 'Không tìm thấy nhân sự' });
+    }
     res.json({ success: true, message: 'Liên kết tài khoản thành công' });
   } catch (err) {
     next(err);
