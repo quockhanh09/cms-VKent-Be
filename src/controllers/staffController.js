@@ -50,9 +50,9 @@ async function createStaff(req, res, next) {
       return res.status(400).json({ success: false, message: 'Vui lòng nhập họ tên' });
     }
     const now = new Date().toISOString();
-    const { rows } = await pool.query(
+    await pool.query(
       `INSERT INTO VkStaff (full_name, role, dept, email, phone, status, created_at, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $7) RETURNING id`,
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
       [
         String(full_name).trim(),
         role || null,
@@ -61,12 +61,10 @@ async function createStaff(req, res, next) {
         phone || null,
         status || 'Thử việc',
         now,
+        now,
       ]
     );
-    if (!rows || rows.length === 0) {
-      return res.status(500).json({ success: false, message: 'Thêm nhân sự thất bại' });
-    }
-    res.status(201).json({ success: true, message: 'Thêm nhân sự thành công', data: { id: rows[0].id } });
+    res.status(201).json({ success: true, message: 'Thêm nhân sự thành công' });
   } catch (err) {
     console.error('createStaff error:', err.message);
     return res.status(500).json({ success: false, message: 'Thêm nhân sự thất bại: ' + err.message });
