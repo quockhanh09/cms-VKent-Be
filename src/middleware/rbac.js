@@ -33,7 +33,8 @@ function hasPermission(permissionName) {
 
       const hasPerm = userPermissions.some((p) => p.perm_name === permissionName);
 
-      if (!hasPerm) {
+      // Tài khoản hệ thống (super_admin / it_admin) có quyền thực hiện mọi thao tác
+      if (!hasPerm && !isSystemUser) {
         return res.status(403).json({ success: false, message: 'Không có quyền thực hiện thao tác này' });
       }
 
