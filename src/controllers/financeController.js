@@ -333,7 +333,7 @@ async function createTransaction(req, res, next) {
     const { rows } = await pool.query(
       `INSERT INTO VKentFinanceTransactions (code, title, type, category_id, department, amount, payment_date, account_id, method, linked_budget_id, contact_name, created_by, reason, status, created_at, updated_at)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'completed',$14,$15) RETURNING *`,
-       [code, title, type, (category_id && !isNaN(parseInt(category_id,10))) ? parseInt(category_id,10) : null, department || null, Number(amount) || 0, payment_date, null, method || 'cash', (linked_budget_id && !isNaN(parseInt(linked_budget_id,10))) ? parseInt(linked_budget_id,10) : null, contact_name || null, (created_by && !isNaN(parseInt(created_by,10))) ? parseInt(created_by,10) : req.user.id, reason || null, now, now]
+       [code, title, type, (category_id && !isNaN(parseInt(category_id,10))) ? parseInt(category_id,10) : null, department || null, Number(amount) || 0, payment_date, null, method || 'cash', null, contact_name || null, (created_by && !isNaN(parseInt(created_by,10))) ? parseInt(created_by,10) : req.user.id, reason || null, now, now]
     );
     await insertSnapshot('VKentFinanceTransactionSnapshots', rows[0].id, 'create', null, rows[0], reason, req.user.id);
     await insertAuditEntry('transaction', rows[0].id, 'create', null, rows[0], reason, req.user.id);
