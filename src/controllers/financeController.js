@@ -65,8 +65,9 @@ async function requireOpenPeriod(period, res, adjustAllowed) {
 }
 
 async function insertSnapshot(table, resourceId, action, beforeData, afterData, reason, changedBy) {
+  const idCol = table.includes('Budget') ? 'budget_id' : 'transaction_id';
   await pool.query(
-    `INSERT INTO ${table} (resource_id, action, before_data, after_data, reason, changed_by, changed_at)
+    `INSERT INTO ${table} (${idCol}, action, before_data, after_data, reason, changed_by, changed_at)
      VALUES ($1,$2,$3,$4,$5,$6,$7)`,
     [resourceId, action, beforeData ? JSON.stringify(beforeData) : null, afterData ? JSON.stringify(afterData) : null, reason || null, changedBy, new Date().toISOString()]
   );
