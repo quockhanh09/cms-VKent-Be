@@ -183,3 +183,47 @@ CREATE TABLE IF NOT EXISTS user_module_permissions (
   UNIQUE(user_id, branch_id)
 );
 CREATE INDEX IF NOT EXISTS idx_user_module_permissions_user ON user_module_permissions(user_id);
+
+-- ==================== BIỂU MẪU / FORMS TEMPLATES ====================
+CREATE TABLE IF NOT EXISTS forms_templates (
+  id SERIAL PRIMARY KEY,
+  code TEXT NOT NULL UNIQUE, -- Mã biểu mẫu (mã định danh riêng)
+  name TEXT NOT NULL, -- Tên biểu mẫu
+  group_name TEXT NOT NULL, -- Nhóm biểu mẫu: Tài chính, nhân sự, hành chính...
+  description TEXT, -- Mô tả / mục đích và trường hợp sử dụng
+  file_name TEXT, -- Tên văn bản hoặc file mẫu
+  file_path TEXT, -- Đường dẫn file trên server
+  file_size BIGINT,
+  mime_type TEXT,
+  file_type TEXT, -- word | excel | pdf | other
+  version TEXT NOT NULL DEFAULT '1.0', -- Phiên bản hiện tại
+  uploaded_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  status TEXT NOT NULL DEFAULT 'active', -- active | inactive (Đang sử dụng / Ngừng sử dụng)
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_forms_templates_code ON forms_templates(code);
+CREATE INDEX IF NOT EXISTS idx_forms_templates_group ON forms_templates(group_name);
+CREATE INDEX IF NOT EXISTS idx_forms_templates_status ON forms_templates(status);
+CREATE INDEX IF NOT EXISTS idx_forms_templates_uploaded ON forms_templates(uploaded_by);
+
+-- Quyền quản lý biểu mẫu
+INSERT INTO permissions (name, resource, action, description) VALUES
+  ('forms.read', 'forms', 'read', 'Xem biểu mẫu'),
+  ('forms.create', 'forms', 'create', 'Thêm biểu mẫu mới'),
+  ('forms.update', 'forms', 'update', 'Chỉnh sửa thông tin biểu mẫu'),
+  ('forms.delete', 'forms', 'delete', 'Xóa / ngừng sử dụng biểu mẫu')
+ON CONFLICT (name) DO NOTHING;
+
+-- Gán quyền cho Quản trị viên / Admin hệ thống / Quản lý / Kế toán / Nhân sự
+INSERT INTO role_permissions (role_id, permission_id, branch_id, granted_at)
+SELECT r.id, p.id, NULL, NOW()
+FROM roles r
+JOIN permissions p ON p.name IN (
+  'forms.read', 'forms.create', 'forms.update', 'forms.delete'
+)
+WHERE r.name IN ('super_admin', 'it_admin', 'manager', 'accountant', 'ke_toan', 'ketoan', 'accounting', 'hr', 'nhan_su')
+   OR r.display_name ILIKE '%kế toán%'
+   OR r.display_name ILIKE '%nhân sự%'
+   OR r.display_name ILIKE '%quản lý%'
+ON CONFLICT (role_id, permission_id, branch_id) DO NOTHING;
