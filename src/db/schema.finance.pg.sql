@@ -30,12 +30,16 @@ CREATE TABLE IF NOT EXISTS VKentMasterCategories (
   parent_id INTEGER REFERENCES VKentMasterCategories(id) ON DELETE SET NULL,
   sort_order INTEGER DEFAULT 0,
   is_active BOOLEAN DEFAULT true,
+  file_name TEXT,
+  file_path TEXT,
+  file_size BIGINT,
+  mime_type TEXT,
+  file_type TEXT,
   created_at TIMESTAMPTZ DEFAULT NOW(),
-  updated_at TIMESTAMPTZ DEFAULT NOW(),
-  UNIQUE(group_code, code)
+  updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS idx_VKentMasterCategories_group ON VKentMasterCategories(group_code);
-CREATE INDEX IF NOT EXISTS idx_VKentMasterCategories_parent ON VKentMasterCategories(parent_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_VKentMasterCategories_code ON VKentMasterCategories(code) WHERE code IS NOT NULL;
 
 -- Phiáº¿u dá»± toÃ¡n
 CREATE TABLE IF NOT EXISTS VKentFinanceBudgets (
@@ -269,3 +273,111 @@ WHERE (r.name IN ('super_admin', 'it_admin', 'manager', 'accountant', 'ke_toan',
     SELECT 1 FROM role_permissions rp
     WHERE rp.role_id = r.id AND rp.permission_id = p.id AND rp.branch_id IS NULL
   );
+
+-- Seed: Lo?i ch?ng t? / H? so
+INSERT INTO VKentMasterCategories (group_code, code, name, sort_order) VALUES
+  ('loai_chung_tu','CT-01','H?p d?ng',1),
+  ('loai_chung_tu','CT-02','Hóa don',2),
+  ('loai_chung_tu','CT-03','Báo giá',3),
+  ('loai_chung_tu','CT-04','Biên b?n nghi?m thu',4),
+  ('loai_chung_tu','CT-05','Ð? ngh? thanh toán',5),
+  ('loai_chung_tu','CT-06','Gi?y báo Có',6),
+  ('loai_chung_tu','CT-07','Gi?y báo N?',7),
+  ('loai_chung_tu','CT-08','?y nhi?m chi',8),
+  ('loai_chung_tu','CT-09','Biên nh?n',9),
+  ('loai_chung_tu','CT-10','Gi?y ch?ng nh?n',10),
+  ('loai_chung_tu','CT-11','H?p d?ng mua bán',11),
+  ('loai_chung_tu','CT-12','H?p d?ng chuy?n nhu?ng',12),
+  ('loai_chung_tu','CT-98','Ch?ng t? khác',98),
+  ('loai_chung_tu','CT-99','Không có ch?ng t?/hóa don',99)
+ON CONFLICT DO NOTHING;
+
+-- Seed: Tr?ng thái tài s?n
+INSERT INTO VKentMasterCategories (group_code, code, name, sort_order) VALUES
+  ('trang_thai','TS-OWN','Ðang s? h?u',1),
+  ('trang_thai','TS-MTG','Th? ch?p',2)
+ON CONFLICT DO NOTHING;
+
+-- Seed: Tr?ng thái d? toán (CFG-EST-*)
+INSERT INTO VKentMasterCategories (group_code, code, name, sort_order) VALUES
+  ('trang_thai','CFG-EST-DRF','Nháp',1),
+  ('trang_thai','CFG-EST-PND','Ch? duy?t',2),
+  ('trang_thai','CFG-EST-APR','Ðã duy?t',3),
+  ('trang_thai','CFG-EST-REJ','Không duy?t',4),
+  ('trang_thai','CFG-EST-CNL','Ðã h?y',5)
+ON CONFLICT DO NOTHING;
+
+-- Seed: Lo?i giao d?ch (CFG-TX-*)
+INSERT INTO VKentMasterCategories (group_code, code, name, sort_order) VALUES
+  ('trang_thai','CFG-TX-IN','Thu',6),
+  ('trang_thai','CFG-TX-OUT','Chi',7)
+ON CONFLICT DO NOTHING;
+
+-- Seed: Ðon v? ti?n t? (CFG-CUR-*)
+INSERT INTO VKentMasterCategories (group_code, code, name, sort_order) VALUES
+  ('trang_thai','CFG-CUR-VND','VND',8)
+ON CONFLICT DO NOTHING;
+
+-- Seed: Danh m?c kho?n thu (nhóm chính)
+INSERT INTO VKentMasterCategories (group_code, code, name, sort_order) VALUES
+  ('khoan_thu','THU-KD','Thu t? ho?t d?ng kinh doanh',1),
+  ('khoan_thu','THU-DA','Thu t? ho?t d?ng d? án',2),
+  ('khoan_thu','THU-TC','Thu t? ho?t d?ng tài chính',3),
+  ('khoan_thu','THU-TL','Thu t? thanh lý, nhu?ng bán',4),
+  ('khoan_thu','THU-HT','Thu hoàn nh?p / Hoàn tr?',5),
+  ('khoan_thu','THU-KH','Thu khác',6)
+ON CONFLICT DO NOTHING;
+
+-- Seed: Danh m?c kho?n chi (nhóm chính)
+INSERT INTO VKentMasterCategories (group_code, code, name, sort_order) VALUES
+  ('khoan_chi','CHI-NS','Chi phí nhân s?',1),
+  ('khoan_chi','CHI-VP','Chi phí van phòng',2),
+  ('khoan_chi','CHI-QL','Chi phí qu?n lý doanh nghi?p',3),
+  ('khoan_chi','CHI-MKT','Chi phí bán hàng và marketing',4),
+  ('khoan_chi','CHI-DA','Chi phí d? án',5),
+  ('khoan_chi','CHI-TN','Chi phí thuê ngoài',6),
+  ('khoan_chi','CHI-CN','Chi phí công ngh?',7),
+  ('khoan_chi','CHI-TS','Chi phí tài s?n và thi?t b?',8),
+  ('khoan_chi','CHI-TC','Chi phí tài chính',9),
+  ('khoan_chi','CHI-TP','Thu?, phí và l? phí',10),
+  ('khoan_chi','CHI-KH','Chi phí kh?u hao và phân b?',11),
+  ('khoan_chi','CHI-K','Chi phí khác',12)
+ON CONFLICT DO NOTHING;
+
+-- Seed: Phòng ban (ví d?)
+INSERT INTO VKentMasterCategories (group_code, code, name, sort_order) VALUES
+  ('phong_ban','PB-KH','Phòng k? ho?ch',1),
+  ('phong_ban','PB-HC','Phòng hành chính',2),
+  ('phong_ban','PB-KT','Phòng k? toán',3)
+ON CONFLICT DO NOTHING;
+
+-- Seed: Tài kho?n ti?n (ví d?)
+INSERT INTO VKentMasterCategories (group_code, code, name, object_type, sort_order) VALUES
+  ('tai_khoan_tien','TK-TM-01','Qu? ti?n m?t', 'Ti?n m?t',1),
+  ('tai_khoan_tien','TK-CK-MB01','MB Bank - Tài kho?n công ty','Chuy?n kho?n',2),
+  ('tai_khoan_tien','TK-CK-VCB01','Vietcombank - Tài kho?n công ty','Chuy?n kho?n',3)
+ON CONFLICT DO NOTHING;
+
+-- Seed: Khách hàng / Ð?i tác / Nhà cung c?p (ví d?)
+INSERT INTO VKentMasterCategories (group_code, object_type, code, name, sort_order) VALUES
+  ('khach_hang','Khách hàng','DT-KH-0001','Nguy?n Van B',1),
+  ('khach_hang','Nhà cung c?p','DT-NCC-0002','Công ty A',2)
+ON CONFLICT DO NOTHING;
+
+-- Seed: D? án / H?p d?ng (ví d?)
+INSERT INTO VKentMasterCategories (group_code, code, name, sort_order) VALUES
+  ('duan_hopdong','DA-26-001','D? án s? 1',1),
+  ('duan_hopdong','HD-26-014','H?p d?ng s? 14',2)
+ON CONFLICT DO NOTHING;
+
+-- Quy?n theo ch?c nang tài chính
+CREATE TABLE IF NOT EXISTS user_finance_module_permissions (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  module_key TEXT NOT NULL,
+  permission_level TEXT NOT NULL DEFAULT 'none',
+  granted_at TIMESTAMPTZ DEFAULT NOW(),
+  granted_by INTEGER REFERENCES users(id),
+  UNIQUE (user_id, module_key)
+);
+CREATE INDEX IF NOT EXISTS idx_ufmp_user ON user_finance_module_permissions(user_id);

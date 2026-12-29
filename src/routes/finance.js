@@ -28,9 +28,9 @@ router.put('/periods/:id/close', hasPermission('period.close'), financeControlle
 
 // Danh mục
 router.get('/categories', hasPermission('category.read'), financeController.listCategories);
-router.post('/categories', hasPermission('category.create'), financeController.createCategory);
-router.put('/categories/:id', hasPermission('category.update'), financeController.updateCategory);
-router.delete('/categories/:id', hasPermission('category.delete'), financeController.deleteCategory);
+router.post('/categories', hasPermission('category.create'), financeController.categoryUpload.single('file'), financeController.createCategory);
+router.put('/categories/:id', hasPermission('category.update'), financeController.categoryUpload.single('file'), financeController.updateCategory);
+router.get('/categories/:id/download', hasPermission('category.read'), financeController.downloadCategory);
 
 // Nhật ký sửa đổi tài chính
 router.get('/audit', hasPermission('finance.audit.read'), financeController.listAudit);

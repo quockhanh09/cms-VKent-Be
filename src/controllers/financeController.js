@@ -1,4 +1,33 @@
 const { pool } = require('../db/db');
+const path = require('path');
+const fs = require('fs');
+const multer = require('multer');
+const config = require('../config');
+
+const uploadDir = config.UPLOAD_DIR;
+if (!fs.existsSync(uploadDir)) {
+  fs.mkdirSync(uploadDir, { recursive: true });
+}
+
+const categoryUpload = multer({
+  storage: multer.diskStorage({
+    destination: (req, file, cb) => cb(null, uploadDir),
+    filename: (req, file, cb) => {
+      const unique = `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
+      const ext = path.extname(file.originalname);
+      cb(null, `${unique}${ext}`);
+    },
+  }),
+  limits: { fileSize: config.MAX_FILE_SIZE },
+  fileFilter: (req, file, cb) => {
+    const ext = path.extname(file.originalname).toLowerCase();
+    const allowed = ['.pdf', '.docx', '.doc', '.xlsx', '.xls', '.jpg', '.jpeg', '.png', '.gif', '.webp'];
+    if (!allowed.includes(ext)) {
+      return cb(new Error('Chỉ cho phép tải lên file Word, Excel, PDF, ảnh'), false);
+    }
+    cb(null, true);
+  },
+});
 
 const CODE_PREFIX = { budget: 'DT', transactionThu: 'PT', transactionChi: 'PC' };
 
@@ -394,6 +423,16 @@ async function listAudit(req, res, next) {
   } catch (err) { next(err); }
 }
 
+async function downloadCategory(req, res, next) {
+  try {
+    const { rows } = await pool.query('SELECT file_name, file_path FROM VKentMasterCategories WHERE id = ', [req.params.id]);
+    if (!rows[0] || !rows[0].file_path) return res.status(404).json({ success: false, message: 'Không tìm thấy file' });
+    const filePath = path.join(config.uploadDir || 'uploads', rows[0].file_path);
+    if (!fs.existsSync(filePath)) return res.status(404).json({ success: false, message: 'File không tồn tại' });
+    res.download(filePath, rows[0].file_name);
+  } catch (err) { next(err); }
+}
+
 async function listCategories(req, res, next) {
   try {
     const { group_code } = req.query;
@@ -410,19 +449,72 @@ async function createCategory(req, res, next) {
   try {
     const { group_code, object_type, code, name, description, parent_id, sort_order, is_active } = req.body;
     if (!group_code || !name) return res.status(400).json({ success: false, message: 'Thiếu nhóm hoặc tên danh mục' });
+    let finalCode = code;
+    if (!finalCode) {
+      finalCode = await nextCategoryCode(group_code, req.body.sub_type || null);
+    }
+    const file = req.file;
+    const ext = file ? path.extname(file.originalname).toLowerCase() : '';
+    const fileTypeMap = { '.pdf': 'pdf', '.docx': 'word', '.doc': 'word', '.xlsx': 'excel', '.xls': 'excel', '.jpg': 'image', '.jpeg': 'image', '.png': 'image', '.gif': 'image', '.webp': 'image' };
+    const fileType = file ? (fileTypeMap[ext] || 'other') : null;
+    const now = new Date().toISOString();
     const { rows } = await pool.query(
-      `INSERT INTO VKentMasterCategories (group_code, object_type, code, name, description, parent_id, sort_order, is_active, created_at, updated_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$9) RETURNING *`,
-      [group_code, object_type || null, code || null, name, description || null, parent_id || null, sort_order || 0, is_active !== false, new Date().toISOString()]
+      `INSERT INTO VKentMasterCategories (group_code, object_type, code, name, description, parent_id, sort_order, is_active, file_name, file_path, file_size, mime_type, file_type, created_at, updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$14) RETURNING *`,
+      [group_code, object_type || null, finalCode || null, name, description || null, parent_id || null, sort_order || 0, is_active !== false, file ? file.originalname : null, file ? file.filename : null, file ? file.size : null, file ? file.mimetype : null, fileType, now]
     );
     res.status(201).json({ success: true, data: rows[0] });
   } catch (err) { next(err); }
+}
+
+const CATEGORY_PREFIX = {
+  khach_hang: 'DT',
+  khoan_thu: 'THU',
+  khoan_chi: 'CHI',
+  duan_hopdong: 'DA',
+  phong_ban: 'PB',
+  tai_khoan_tien: 'TK',
+  loai_chung_tu: 'CT',
+  trang_thai: 'CFG',
+  trang_thai_tai_san: 'TS',
+};
+
+async function nextCategoryCode(group_code, subType) {
+  const prefix = CATEGORY_PREFIX[group_code] || 'CAT';
+  const fullPrefix = subType ? `${prefix}-${subType}` : prefix;
+  const { rows } = await pool.query(
+    `SELECT code FROM VKentMasterCategories WHERE code LIKE $1 ORDER BY code DESC LIMIT 1`,
+    [`${fullPrefix}-%`]
+  );
+  let seq = 1;
+  if (rows[0] && rows[0].code) {
+    const m = rows[0].code.match(/-(\d+)$/);
+    if (m) seq = parseInt(m[1], 10) + 1;
+  }
+  const pad = group_code === 'khach_hang' ? 4 : 3;
+  return `${fullPrefix}-${String(seq).padStart(pad, '0')}`;
 }
 
 async function updateCategory(req, res, next) {
   try {
     const fields = {};
     ['group_code','object_type','code','name','description','parent_id','sort_order','is_active'].forEach(k => { if (req.body[k] !== undefined) fields[k] = req.body[k]; });
+    const file = req.file;
+    if (file) {
+      const ext = path.extname(file.originalname).toLowerCase();
+      const fileTypeMap = { '.pdf': 'pdf', '.docx': 'word', '.doc': 'word', '.xlsx': 'excel', '.xls': 'excel', '.jpg': 'image', '.jpeg': 'image', '.png': 'image', '.gif': 'image', '.webp': 'image' };
+      fields.file_name = file.originalname;
+      fields.file_path = file.filename;
+      fields.file_size = file.size;
+      fields.mime_type = file.mimetype;
+      fields.file_type = fileTypeMap[ext] || 'other';
+    } else if (req.body.remove_file === 'true') {
+      fields.file_name = null;
+      fields.file_path = null;
+      fields.file_size = null;
+      fields.mime_type = null;
+      fields.file_type = null;
+    }
     fields.updated_at = new Date().toISOString();
     const setClause = Object.keys(fields).map((k, idx) => `${k} = $${idx + 1}`).join(', ');
     const setValues = [...Object.values(fields), req.params.id];
@@ -646,6 +738,7 @@ async function createLoan(req, res, next) {
       disbursement.transaction_id = tx.id;
     }
 
+    await insertAuditEntry('loan', loan.id, 'create', null, loan, note || null, req.user.id);
     res.status(201).json({ success: true, data: await loadLoanWithSummary(loan.id) });
   } catch (err) { next(err); }
 }
@@ -680,6 +773,7 @@ async function updateLoan(req, res, next) {
        WHERE id=$9`,
       [bank_name, totalLimit, purpose || null, start_date, end_date, maturity_date, disbursement_type || rows[0].disbursement_type, note || null, id]
     );
+    await insertAuditEntry('loan', id, 'update', rows[0], (await pool.query('SELECT * FROM VKentLoans WHERE id = $1', [id])).rows[0], req.body.reason || null, req.user.id);
     res.json({ success: true, data: await loadLoanWithSummary(id) });
   } catch (err) { next(err); }
 }
@@ -696,6 +790,7 @@ async function deleteLoan(req, res, next) {
     if (rows[0].disbursement_count > 0) {
       return res.status(400).json({ success: false, message: 'Không thể xóa khoản vay đã có lịch sử giải ngân' });
     }
+    await insertAuditEntry('loan', id, 'delete', rows[0], null, req.body.reason || null, req.user.id);
     await pool.query('DELETE FROM VKentLoans WHERE id = $1', [id]);
     res.json({ success: true, message: 'Đã xóa khoản vay' });
   } catch (err) { next(err); }
@@ -887,6 +982,7 @@ async function createAsset(req, res, next) {
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$9) RETURNING *`,
       [code, name, assetValue, document_type_id || null, status, location || null, note || null, req.user.id, now]
     );
+    await insertAuditEntry('asset', rows[0].id, 'create', null, rows[0], note || null, req.user.id);
     res.status(201).json({ success: true, data: rows[0] });
   } catch (err) { next(err); }
 }
@@ -910,14 +1006,17 @@ async function updateAsset(req, res, next) {
        WHERE id=$7 RETURNING *`,
       [name, assetValue, document_type_id !== undefined ? document_type_id : rows[0].document_type_id, status || rows[0].status, location !== undefined ? location : rows[0].location, note !== undefined ? note : rows[0].note, id]
     );
+    await insertAuditEntry('asset', id, 'update', rows[0], updated[0], req.body.reason || null, req.user.id);
     res.json({ success: true, data: updated[0] });
   } catch (err) { next(err); }
 }
 
 async function deleteAsset(req, res, next) {
   try {
+    const { rows: before } = await pool.query('SELECT * FROM VKentFixedAssets WHERE id = $1', [req.params.id]);
+    if (!before[0]) return res.status(404).json({ success: false, message: 'Không tìm thấy tài sản' });
+    await insertAuditEntry('asset', req.params.id, 'delete', before[0], null, req.body.reason || null, req.user.id);
     const { rows } = await pool.query('DELETE FROM VKentFixedAssets WHERE id = $1 RETURNING id', [req.params.id]);
-    if (!rows[0]) return res.status(404).json({ success: false, message: 'Không tìm thấy tài sản' });
     res.json({ success: true, message: 'Đã xóa tài sản' });
   } catch (err) { next(err); }
 }
@@ -926,7 +1025,8 @@ module.exports = {
   listBudgets, getBudget, createBudget, updateBudget, approveBudget, deleteBudget, exportBudgets,
   listTransactions, createTransaction, updateTransaction, deleteTransaction,
   listOpeningBalances, setOpeningBalance, closePeriod,
-  listCategories, createCategory, updateCategory, deleteCategory,
+  listCategories, createCategory, updateCategory, deleteCategory, downloadCategory,
+  categoryUpload,
   listAudit,
   listLoans, createLoan, updateLoan, deleteLoan, addLoanDisbursement, addLoanRepayment, getLoanHistory,
   listAssets, createAsset, updateAsset, deleteAsset,
