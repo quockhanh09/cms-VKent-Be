@@ -325,8 +325,6 @@ async function createTransaction(req, res, next) {
     const { title, type, category_id, department, amount, payment_date, account_id, method, linked_budget_id, contact_name, reason, created_by, attachments } = req.body;
     if (!title || !type || !payment_date) return res.status(400).json({ success: false, message: 'Thiếu thông tin bắt buộc' });
     const period = await getPeriodForDate(payment_date);
-    if (!period) return res.status(400).json({ success: false, message: 'Không tìm thấy kỳ kế toán cho ngày thanh toán' });
-    if (period.status === 'closed') return res.status(403).json({ success: false, message: 'Kỳ đã chốt, không thể tạo phiếu thu/chi' });
 
     const code = await nextCode(type === 'Thu' ? 'transactionThu' : 'transactionChi');
     const now = new Date().toISOString();
@@ -338,7 +336,7 @@ async function createTransaction(req, res, next) {
     await insertSnapshot('VKentFinanceTransactionSnapshots', rows[0].id, 'create', null, rows[0], reason, req.user.id);
     await insertAuditEntry('transaction', rows[0].id, 'create', null, rows[0], reason, req.user.id);
     await syncTransactionAttachments(rows[0].id, attachments);
-    await recalcAccountBalance(account_id, period.id);
+    if (period) await recalcAccountBalance(account_id, period.id);
     res.status(201).json({ success: true, data: rows[0] });
   } catch (err) { next(err); }
 }
