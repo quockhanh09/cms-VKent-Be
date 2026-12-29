@@ -68,10 +68,10 @@ async function loadTransactionAttachments(ids) {
   for (const r of rows) (map[r.transaction_id] = map[r.transaction_id] || []).push(r);
   return map;
 }
+async function syncTransactionAttachments(transactionId, attachments) {
+async function syncTransactionAttachments(transactionId, attachments) {
   await pool.query('DELETE FROM VKentFinanceTransactionAttachments WHERE transaction_id = $1', [transactionId]);
   if (!Array.isArray(attachments)) return;
-  for (const a of attachments) {
-    if (!a || (!a.doc_type && !a.drive_url && !a.file_name)) continue;
     await pool.query(
       `INSERT INTO VKentFinanceTransactionAttachments (transaction_id, doc_type, drive_url, file_name, file_size)
        VALUES ($1,$2,$3,$4,$5)`,
