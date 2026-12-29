@@ -185,7 +185,7 @@ async function createBudget(req, res, next) {
 async function listPeriods(req, res, next) {
   try {
     const { rows } = await pool.query(
-      `SELECT p.id, p.code, p.name, p.status, p.start_date, p.end_date
+      `SELECT p.id, p.period_label AS name, p.status, p.start_date, p.end_date
        FROM VKentFinancePeriods p
        ORDER BY p.start_date DESC`
     );
