@@ -35,4 +35,19 @@ router.delete('/categories/:id', hasPermission('category.delete'), financeContro
 // Nhật ký sửa đổi tài chính
 router.get('/audit', hasPermission('finance.audit.read'), financeController.listAudit);
 
+// Khoản vay
+router.get('/loans', hasPermission('loan.read'), financeController.listLoans);
+router.post('/loans', hasPermission('loan.create'), financeController.createLoan);
+router.put('/loans/:id', hasPermission('loan.update'), financeController.updateLoan);
+router.delete('/loans/:id', hasPermission('loan.delete'), financeController.deleteLoan);
+router.get('/loans/:id/history', hasPermission('loan.read'), financeController.getLoanHistory);
+router.post('/loans/:id/disbursements', hasPermission('loan.create'), financeController.addLoanDisbursement);
+router.post('/loans/:id/repayments', hasPermission('loan.create'), financeController.addLoanRepayment);
+
+// Tài sản cố định
+router.get('/fixed-assets', hasPermission('asset.read'), financeController.listAssets);
+router.post('/fixed-assets', hasPermission('asset.create'), financeController.createAsset);
+router.put('/fixed-assets/:id', hasPermission('asset.update'), financeController.updateAsset);
+router.delete('/fixed-assets/:id', hasPermission('asset.delete'), financeController.deleteAsset);
+
 module.exports = router;

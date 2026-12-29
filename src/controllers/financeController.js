@@ -452,10 +452,482 @@ async function listCategories(req, res, next) {
   } catch (err) { next(err); }
 }
 
+const LOAN_CODE_PREFIX = 'KV';
+const ASSET_CODE_PREFIX = 'TS';
+
+async function nextLoanCode() {
+  const year = new Date().getFullYear();
+  const { rows } = await pool.query(
+    `SELECT code FROM VKentLoans WHERE code LIKE $1 ORDER BY code DESC LIMIT 1`,
+    [`${LOAN_CODE_PREFIX}-${year}-%`]
+  );
+  let seq = 1;
+  if (rows[0] && rows[0].code) {
+    const m = rows[0].code.match(/-(\d+)$/);
+    if (m) seq = parseInt(m[1], 10) + 1;
+  }
+  return `${LOAN_CODE_PREFIX}-${year}-${String(seq).padStart(3, '0')}`;
+}
+
+async function nextAssetCode() {
+  const year = new Date().getFullYear();
+  const { rows } = await pool.query(
+    `SELECT code FROM VKentFixedAssets WHERE code LIKE $1 ORDER BY code DESC LIMIT 1`,
+    [`${ASSET_CODE_PREFIX}-${year}-%`]
+  );
+  let seq = 1;
+  if (rows[0] && rows[0].code) {
+    const m = rows[0].code.match(/-(\d+)$/);
+    if (m) seq = parseInt(m[1], 10) + 1;
+  }
+  return `${ASSET_CODE_PREFIX}-${year}-${String(seq).padStart(3, '0')}`;
+}
+
+function loanStatus(row) {
+  const remaining = Number(row.total_limit) - Number(row.disbursed_amount || 0);
+  if (remaining <= 0.01) return 'completed';
+  const today = new Date();
+  today.setUTCHours(0, 0, 0, 0);
+  const maturity = new Date(`${row.maturity_date}T00:00:00Z`);
+  if (Number.isNaN(maturity.getTime())) return 'active';
+  const days = Math.floor((maturity - today) / 86400000);
+  if (days < 0) return 'matured';
+  if (days <= 30) return 'due_soon';
+  return 'active';
+}
+
+async function loadLoanWithSummary(loanId) {
+  const { rows } = await pool.query(
+    `SELECT l.*, u.full_name AS created_by_name,
+       COALESCE((SELECT SUM(d.amount) FROM VKentLoanDisbursements d WHERE d.loan_id = l.id), 0) AS disbursed_amount,
+       (SELECT COUNT(*) FROM VKentLoanDisbursements d WHERE d.loan_id = l.id)::int AS disbursement_count
+     FROM VKentLoans l
+     LEFT JOIN users u ON u.id = l.created_by
+     WHERE l.id = $1`,
+    [loanId]
+  );
+  if (!rows[0]) return null;
+  const loan = rows[0];
+  loan.total_limit = Number(loan.total_limit);
+  loan.disbursed_amount = Number(loan.disbursed_amount || 0);
+  loan.remaining_amount = Number((loan.total_limit - loan.disbursed_amount).toFixed(2));
+  loan.status = loanStatus(loan);
+  const { rows: disbursements } = await pool.query(
+    `SELECT d.*, t.code AS transaction_code, t.title AS transaction_title, t.type AS transaction_type
+     FROM VKentLoanDisbursements d
+     LEFT JOIN VKentFinanceTransactions t ON t.id = d.transaction_id
+     WHERE d.loan_id = $1
+     ORDER BY d.disbursement_date DESC, d.id DESC`,
+    [loanId]
+  );
+  loan.disbursements = disbursements;
+  return loan;
+}
+
+async function insertLoanTransaction({
+  title, type, amount, paymentDate, categoryId, accountId, method, contactName, reason, createdBy,
+}) {
+  const period = await getPeriodForDate(paymentDate);
+  if (!period) throw new Error('Không tìm thấy kỳ kế toán cho ngày thanh toán');
+  if (period.status === 'closed') throw new Error('Kỳ đã đóng, không được tạo phiếu thu/chi');
+  const code = await nextCode(type === 'Thu' ? 'transactionThu' : 'transactionChi');
+  const now = new Date().toISOString();
+  const { rows } = await pool.query(
+    `INSERT INTO VKentFinanceTransactions (code, title, type, category_id, department, amount, payment_date, account_id, method, linked_budget_id, contact_name, created_by, reason, status, created_at, updated_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'completed',$14,$14) RETURNING *`,
+    [code, title, type, categoryId || null, null, amount, paymentDate, accountId || null, method || 'transfer', null, contactName || null, createdBy, reason || null, now]
+  );
+  await insertSnapshot('VKentFinanceTransactionSnapshots', rows[0].id, 'create', null, rows[0], reason, createdBy);
+  await insertAuditEntry('transaction', rows[0].id, 'create', null, rows[0], reason, createdBy);
+  await recalcAccountBalance(accountId, period.id);
+  return rows[0];
+}
+
+async function listLoans(req, res, next) {
+  try {
+    const { rows } = await pool.query(
+      `SELECT l.*, u.full_name AS created_by_name,
+         COALESCE((SELECT SUM(d.amount) FROM VKentLoanDisbursements d WHERE d.loan_id = l.id), 0) AS disbursed_amount,
+         (SELECT COUNT(*) FROM VKentLoanDisbursements d WHERE d.loan_id = l.id)::int AS disbursement_count
+       FROM VKentLoans l
+       LEFT JOIN users u ON u.id = l.created_by
+       ORDER BY l.created_at DESC`
+    );
+    const data = rows.map((row) => {
+      const loan = { ...row };
+      loan.total_limit = Number(loan.total_limit);
+      loan.disbursed_amount = Number(loan.disbursed_amount || 0);
+      loan.remaining_amount = Number((loan.total_limit - loan.disbursed_amount).toFixed(2));
+      loan.status = loanStatus(loan);
+      return loan;
+    });
+    const summary = data.reduce((acc, l) => {
+      acc.total_limit += l.total_limit;
+      acc.disbursed += l.disbursed_amount;
+      acc.remaining += l.remaining_amount;
+      if (l.status === 'active' || l.status === 'due_soon') acc.active += 1;
+      return acc;
+    }, { total_limit: 0, disbursed: 0, remaining: 0, active: 0 });
+    res.json({ success: true, data, summary });
+  } catch (err) { next(err); }
+}
+
+async function createLoan(req, res, next) {
+  try {
+    const {
+      bank_name, total_limit, purpose, start_date, end_date, maturity_date,
+      disbursement_type = 'normal', note, disbursements = [], created_by,
+    } = req.body;
+    if (!bank_name || !start_date || !end_date || !maturity_date) {
+      return res.status(400).json({ success: false, message: 'Thiếu thông tin bắt buộc của khoản vay' });
+    }
+    const totalLimit = Number(total_limit);
+    if (!Number.isFinite(totalLimit) || totalLimit <= 0) {
+      return res.status(400).json({ success: false, message: 'Tổng hạn mức vay phải lớn hơn 0' });
+    }
+    if (new Date(end_date) < new Date(start_date) || new Date(maturity_date) < new Date(end_date)) {
+      return res.status(400).json({ success: false, message: 'Kỳ hạn và ngày đáo hạn không hợp lệ' });
+    }
+    if (!['normal', 'overdraft'].includes(disbursement_type)) {
+      return res.status(400).json({ success: false, message: 'Loại giải ngân không hợp lệ' });
+    }
+    const list = Array.isArray(disbursements) ? disbursements : [];
+    let disbursed = 0;
+    for (const d of list) {
+      const amount = Number(d.amount);
+      if (!d.date || !Number.isFinite(amount) || amount <= 0) {
+        return res.status(400).json({ success: false, message: 'Mỗi lần giải ngân cần ngày và số tiền lớn hơn 0' });
+      }
+      disbursed += amount;
+      if (disbursed > totalLimit + 0.01) {
+        return res.status(400).json({ success: false, message: 'Tổng giải ngân vượt hạn mức vay' });
+      }
+    }
+    for (const d of list) {
+      const period = await getPeriodForDate(d.date);
+      if (!period) {
+        return res.status(400).json({ success: false, message: `Không tìm thấy kỳ kế toán cho ngày giải ngân ${d.date}` });
+      }
+      if (period.status === 'closed') {
+        return res.status(400).json({ success: false, message: `Kỳ kế toán của ngày ${d.date} đã đóng` });
+      }
+    }
+
+    const code = await nextLoanCode();
+    const now = new Date().toISOString();
+    const { rows } = await pool.query(
+      `INSERT INTO VKentLoans (code, bank_name, total_limit, purpose, start_date, end_date, maturity_date, disbursement_type, note, created_by, created_at, updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11) RETURNING *`,
+      [code, bank_name, totalLimit, purpose || null, start_date, end_date, maturity_date, disbursement_type, note || null, created_by || req.user.id, now]
+    );
+    const loan = rows[0];
+
+    for (const d of list) {
+      const amount = Number(d.amount);
+      const { rows: dRows } = await pool.query(
+        `INSERT INTO VKentLoanDisbursements (loan_id, disbursement_date, amount, disbursement_type, note, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
+        [loan.id, d.date, amount, d.disbursement_type || (disbursement_type === 'overdraft' ? 'overdraft' : 'invoice_request'), d.note || null, req.user.id]
+      );
+      const disbursement = dRows[0];
+      const tx = await insertLoanTransaction({
+        title: `Giải ngân khoản vay ${loan.code}`,
+        type: 'Thu',
+        amount,
+        paymentDate: d.date,
+        categoryId: d.category_id || null,
+        accountId: d.account_id || null,
+        method: d.method || 'transfer',
+        contactName: loan.bank_name,
+        reason: d.note || `Giải ngân khoản vay ${loan.code}`,
+        createdBy: req.user.id,
+      });
+      await pool.query('UPDATE VKentLoanDisbursements SET transaction_id = $1 WHERE id = $2', [tx.id, disbursement.id]);
+      disbursement.transaction_id = tx.id;
+    }
+
+    res.status(201).json({ success: true, data: await loadLoanWithSummary(loan.id) });
+  } catch (err) { next(err); }
+}
+
+async function updateLoan(req, res, next) {
+  try {
+    const { id } = req.params;
+    const { rows } = await pool.query('SELECT * FROM VKentLoans WHERE id = $1', [id]);
+    if (!rows[0]) return res.status(404).json({ success: false, message: 'Không tìm thấy khoản vay' });
+    const { bank_name, total_limit, purpose, start_date, end_date, maturity_date, disbursement_type, note } = req.body;
+    if (!bank_name || !start_date || !end_date || !maturity_date) {
+      return res.status(400).json({ success: false, message: 'Thiếu thông tin bắt buộc của khoản vay' });
+    }
+    const totalLimit = Number(total_limit ?? rows[0].total_limit);
+    if (!Number.isFinite(totalLimit) || totalLimit <= 0) {
+      return res.status(400).json({ success: false, message: 'Tổng hạn mức vay phải lớn hơn 0' });
+    }
+    if (new Date(end_date) < new Date(start_date) || new Date(maturity_date) < new Date(end_date)) {
+      return res.status(400).json({ success: false, message: 'Kỳ hạn và ngày đáo hạn không hợp lệ' });
+    }
+    const { rows: agg } = await pool.query('SELECT COALESCE(SUM(amount),0) AS total FROM VKentLoanDisbursements WHERE loan_id = $1', [id]);
+    const disbursed = Number(agg[0].total || 0);
+    if (totalLimit < disbursed - 0.01) {
+      return res.status(400).json({ success: false, message: 'Hạn mức không nhỏ hơn tổng tiền đã giải ngân' });
+    }
+    if (disbursement_type && !['normal', 'overdraft'].includes(disbursement_type)) {
+      return res.status(400).json({ success: false, message: 'Loại giải ngân không hợp lệ' });
+    }
+    await pool.query(
+      `UPDATE VKentLoans
+       SET bank_name=$1, total_limit=$2, purpose=$3, start_date=$4, end_date=$5, maturity_date=$6, disbursement_type=$7, note=$8, updated_at=NOW()
+       WHERE id=$9`,
+      [bank_name, totalLimit, purpose || null, start_date, end_date, maturity_date, disbursement_type || rows[0].disbursement_type, note || null, id]
+    );
+    res.json({ success: true, data: await loadLoanWithSummary(id) });
+  } catch (err) { next(err); }
+}
+
+async function deleteLoan(req, res, next) {
+  try {
+    const { id } = req.params;
+    const { rows } = await pool.query(
+      `SELECT l.*, (SELECT COUNT(*) FROM VKentLoanDisbursements d WHERE d.loan_id = l.id)::int AS disbursement_count
+       FROM VKentLoans l WHERE l.id = $1`,
+      [id]
+    );
+    if (!rows[0]) return res.status(404).json({ success: false, message: 'Không tìm thấy khoản vay' });
+    if (rows[0].disbursement_count > 0) {
+      return res.status(400).json({ success: false, message: 'Không thể xóa khoản vay đã có lịch sử giải ngân' });
+    }
+    await pool.query('DELETE FROM VKentLoans WHERE id = $1', [id]);
+    res.json({ success: true, message: 'Đã xóa khoản vay' });
+  } catch (err) { next(err); }
+}
+
+async function addLoanDisbursement(req, res, next) {
+  try {
+    const { id } = req.params;
+    const { rows } = await pool.query('SELECT * FROM VKentLoans WHERE id = $1', [id]);
+    if (!rows[0]) return res.status(404).json({ success: false, message: 'Không tìm thấy khoản vay' });
+    const loan = rows[0];
+    const { date, amount, disbursement_type, note, account_id, category_id, method } = req.body;
+    const value = Number(amount);
+    if (!date || !Number.isFinite(value) || value <= 0) {
+      return res.status(400).json({ success: false, message: 'Ngày giải ngân và số tiền hợp lệ là bắt buộc' });
+    }
+    const { rows: agg } = await pool.query('SELECT COALESCE(SUM(amount),0) AS total FROM VKentLoanDisbursements WHERE loan_id = $1', [id]);
+    if (Number(agg[0].total || 0) + value > Number(loan.total_limit) + 0.01) {
+      return res.status(400).json({ success: false, message: 'Tổng giải ngân vượt hạn mức vay' });
+    }
+    const period = await getPeriodForDate(date);
+    if (!period) {
+      return res.status(400).json({ success: false, message: `Không tìm thấy kỳ kế toán cho ngày ${date}` });
+    }
+    if (period.status === 'closed') {
+      return res.status(400).json({ success: false, message: `Kỳ kế toán của ngày ${date} đã đóng` });
+    }
+    const { rows: dRows } = await pool.query(
+      `INSERT INTO VKentLoanDisbursements (loan_id, disbursement_date, amount, disbursement_type, note, created_by)
+       VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
+      [id, date, value, disbursement_type || (loan.disbursement_type === 'overdraft' ? 'overdraft' : 'invoice_request'), note || null, req.user.id]
+    );
+    const disbursement = dRows[0];
+    const tx = await insertLoanTransaction({
+      title: `Giải ngân khoản vay ${loan.code}`,
+      type: 'Thu',
+      amount: value,
+      paymentDate: date,
+      categoryId: category_id || null,
+      accountId: account_id || null,
+      method: method || 'transfer',
+      contactName: loan.bank_name,
+      reason: note || `Giải ngân khoản vay ${loan.code}`,
+      createdBy: req.user.id,
+    });
+    await pool.query('UPDATE VKentLoanDisbursements SET transaction_id = $1 WHERE id = $2', [tx.id, disbursement.id]);
+    disbursement.transaction_id = tx.id;
+    res.status(201).json({ success: true, data: await loadLoanWithSummary(id) });
+  } catch (err) { next(err); }
+}
+
+async function addLoanRepayment(req, res, next) {
+  try {
+    const { id } = req.params;
+    const { rows } = await pool.query('SELECT * FROM VKentLoans WHERE id = $1', [id]);
+    if (!rows[0]) return res.status(404).json({ success: false, message: 'Không tìm thấy khoản vay' });
+    const loan = rows[0];
+    const { date, type, amount, note, account_id, category_id, method } = req.body;
+    const value = Number(amount);
+    if (!date || !['principal', 'interest', 'fee'].includes(type) || !Number.isFinite(value) || value <= 0) {
+      return res.status(400).json({ success: false, message: 'Ngày, loại trả nợ và số tiền hợp lệ là bắt buộc' });
+    }
+    const labels = { principal: 'Trả nợ gốc', interest: 'Trả lãi', fee: 'Trả phí vay' };
+    const period = await getPeriodForDate(date);
+    if (!period) {
+      return res.status(400).json({ success: false, message: `Không tìm thấy kỳ kế toán cho ngày ${date}` });
+    }
+    if (period.status === 'closed') {
+      return res.status(400).json({ success: false, message: `Kỳ kế toán của ngày ${date} đã đóng` });
+    }
+    const { rows: rRows } = await pool.query(
+      `INSERT INTO VKentLoanRepayments (loan_id, repayment_date, type, amount, note, created_by)
+       VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
+      [id, date, type, value, note || null, req.user.id]
+    );
+    const repayment = rRows[0];
+    const tx = await insertLoanTransaction({
+      title: `${labels[type]} khoản vay ${loan.code}`,
+      type: 'Chi',
+      amount: value,
+      paymentDate: date,
+      categoryId: category_id || null,
+      accountId: account_id || null,
+      method: method || 'transfer',
+      contactName: loan.bank_name,
+      reason: note || `${labels[type]} khoản vay ${loan.code}`,
+      createdBy: req.user.id,
+    });
+    await pool.query('UPDATE VKentLoanRepayments SET transaction_id = $1 WHERE id = $2', [tx.id, repayment.id]);
+    repayment.transaction_id = tx.id;
+    res.status(201).json({ success: true, data: await loadLoanWithSummary(id) });
+  } catch (err) { next(err); }
+}
+
+async function getLoanHistory(req, res, next) {
+  try {
+    const { id } = req.params;
+    const loan = await loadLoanWithSummary(id);
+    if (!loan) return res.status(404).json({ success: false, message: 'Không tìm thấy khoản vay' });
+    const { rows } = await pool.query(
+      `SELECT 'disbursement' AS entry_type, d.id AS entry_id, d.disbursement_date AS entry_date, d.amount,
+              d.disbursement_type AS subtype, d.note, d.transaction_id, t.code AS transaction_code,
+              t.title AS transaction_title, 'Thu' AS direction
+       FROM VKentLoanDisbursements d
+       LEFT JOIN VKentFinanceTransactions t ON t.id = d.transaction_id
+       WHERE d.loan_id = $1
+       UNION ALL
+       SELECT 'repayment', r.id, r.repayment_date, r.amount, r.type, r.note, r.transaction_id,
+              t.code, t.title, 'Chi'
+       FROM VKentLoanRepayments r
+       LEFT JOIN VKentFinanceTransactions t ON t.id = r.transaction_id
+       WHERE r.loan_id = $1`,
+      [id]
+    );
+    const entries = rows.map((r) => ({ ...r, amount: Number(r.amount) }));
+    const today = new Date();
+    today.setUTCHours(0, 0, 0, 0);
+    const maturity = new Date(`${loan.maturity_date}T00:00:00Z`);
+    if (!Number.isNaN(maturity.getTime())) {
+      const days = Math.floor((maturity - today) / 86400000);
+      if (days <= 0) {
+        entries.unshift({
+          entry_type: 'maturity', entry_id: null, entry_date: loan.maturity_date, amount: 0,
+          subtype: 'maturity', note: 'Khoản vay đã đến ngày đáo hạn', transaction_id: null,
+          transaction_code: null, transaction_title: null, direction: null, title: 'Đáo hạn khoản vay',
+        });
+      } else if (days <= 30) {
+        entries.unshift({
+          entry_type: 'due', entry_id: null, entry_date: loan.maturity_date, amount: 0,
+          subtype: 'due', note: 'Khoản vay sắp đến hạn', transaction_id: null,
+          transaction_code: null, transaction_title: null, direction: null, title: 'Khoản vay đến hạn',
+        });
+      }
+    }
+    entries.sort((a, b) => String(b.entry_date || '').localeCompare(String(a.entry_date || '')) || (b.entry_id || 0) - (a.entry_id || 0));
+    res.json({
+      success: true,
+      data: {
+        loan,
+        entries,
+        summary: {
+          total_limit: loan.total_limit,
+          disbursed: loan.disbursed_amount,
+          remaining: loan.remaining_amount,
+          status: loan.status,
+        },
+      },
+    });
+  } catch (err) { next(err); }
+}
+
+async function listAssets(req, res, next) {
+  try {
+    const { rows } = await pool.query(
+      `SELECT a.*, mc.name AS document_type_name, u.full_name AS created_by_name
+       FROM VKentFixedAssets a
+       LEFT JOIN VKentMasterCategories mc ON mc.id = a.document_type_id
+       LEFT JOIN users u ON u.id = a.created_by
+       ORDER BY a.created_at DESC`
+    );
+    const summary = rows.reduce((acc, a) => {
+      const value = Number(a.value || 0);
+      acc.total_value += value;
+      acc.count += 1;
+      if (a.status === 'mortgaged') acc.mortgaged_value += value;
+      return acc;
+    }, { total_value: 0, mortgaged_value: 0, count: 0 });
+    res.json({ success: true, data: rows, summary });
+  } catch (err) { next(err); }
+}
+
+async function createAsset(req, res, next) {
+  try {
+    const { name, value, document_type_id, status = 'owned', location, note } = req.body;
+    if (!name || value === undefined || value === null) {
+      return res.status(400).json({ success: false, message: 'Thiếu tên tài sản hoặc giá trị tài sản' });
+    }
+    const assetValue = Number(value);
+    if (!Number.isFinite(assetValue) || assetValue < 0) {
+      return res.status(400).json({ success: false, message: 'Giá trị tài sản không hợp lệ' });
+    }
+    if (!['owned', 'mortgaged'].includes(status)) {
+      return res.status(400).json({ success: false, message: 'Trạng thái tài sản không hợp lệ' });
+    }
+    const code = await nextAssetCode();
+    const now = new Date().toISOString();
+    const { rows } = await pool.query(
+      `INSERT INTO VKentFixedAssets (code, name, value, document_type_id, status, location, note, created_by, created_at, updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$9) RETURNING *`,
+      [code, name, assetValue, document_type_id || null, status, location || null, note || null, req.user.id, now]
+    );
+    res.status(201).json({ success: true, data: rows[0] });
+  } catch (err) { next(err); }
+}
+
+async function updateAsset(req, res, next) {
+  try {
+    const { id } = req.params;
+    const { rows } = await pool.query('SELECT * FROM VKentFixedAssets WHERE id = $1', [id]);
+    if (!rows[0]) return res.status(404).json({ success: false, message: 'Không tìm thấy tài sản' });
+    const { name, value, document_type_id, status, location, note } = req.body;
+    const assetValue = Number(value ?? rows[0].value);
+    if (!name || !Number.isFinite(assetValue) || assetValue < 0) {
+      return res.status(400).json({ success: false, message: 'Thông tin tài sản không hợp lệ' });
+    }
+    if (status && !['owned', 'mortgaged'].includes(status)) {
+      return res.status(400).json({ success: false, message: 'Trạng thái tài sản không hợp lệ' });
+    }
+    const { rows: updated } = await pool.query(
+      `UPDATE VKentFixedAssets
+       SET name=$1, value=$2, document_type_id=$3, status=$4, location=$5, note=$6, updated_at=NOW()
+       WHERE id=$7 RETURNING *`,
+      [name, assetValue, document_type_id !== undefined ? document_type_id : rows[0].document_type_id, status || rows[0].status, location !== undefined ? location : rows[0].location, note !== undefined ? note : rows[0].note, id]
+    );
+    res.json({ success: true, data: updated[0] });
+  } catch (err) { next(err); }
+}
+
+async function deleteAsset(req, res, next) {
+  try {
+    const { rows } = await pool.query('DELETE FROM VKentFixedAssets WHERE id = $1 RETURNING id', [req.params.id]);
+    if (!rows[0]) return res.status(404).json({ success: false, message: 'Không tìm thấy tài sản' });
+    res.json({ success: true, message: 'Đã xóa tài sản' });
+  } catch (err) { next(err); }
+}
+
 module.exports = {
   listBudgets, getBudget, createBudget, updateBudget, approveBudget, deleteBudget, exportBudgets,
   listTransactions, createTransaction, updateTransaction, deleteTransaction,
   listOpeningBalances, setOpeningBalance, closePeriod,
   listCategories, createCategory, updateCategory, deleteCategory,
   listAudit,
+  listLoans, createLoan, updateLoan, deleteLoan, addLoanDisbursement, addLoanRepayment, getLoanHistory,
+  listAssets, createAsset, updateAsset, deleteAsset,
 };

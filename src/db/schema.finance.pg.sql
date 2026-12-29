@@ -175,3 +175,97 @@ CREATE TABLE IF NOT EXISTS VKentFinanceAuditEntries (
 );
 CREATE INDEX IF NOT EXISTS idx_VKentFinanceAuditEntries_resource ON VKentFinanceAuditEntries(resource, resource_id);
 CREATE INDEX IF NOT EXISTS idx_VKentFinanceAuditEntries_changed_at ON VKentFinanceAuditEntries(changed_at);
+
+-- ==================== KHOẢN VAY ====================
+CREATE TABLE IF NOT EXISTS VKentLoans (
+  id SERIAL PRIMARY KEY,
+  code TEXT NOT NULL UNIQUE,
+  bank_name TEXT NOT NULL,
+  total_limit NUMERIC(18,2) NOT NULL DEFAULT 0,
+  purpose TEXT,
+  start_date DATE NOT NULL,
+  end_date DATE NOT NULL,
+  maturity_date DATE NOT NULL,
+  disbursement_type TEXT NOT NULL DEFAULT 'normal', -- normal | overdraft
+  note TEXT,
+  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_VKentLoans_bank ON VKentLoans(bank_name);
+CREATE INDEX IF NOT EXISTS idx_VKentLoans_maturity ON VKentLoans(maturity_date);
+
+-- Các lần giải ngân (nhiều lần/gói vay)
+CREATE TABLE IF NOT EXISTS VKentLoanDisbursements (
+  id SERIAL PRIMARY KEY,
+  loan_id INTEGER NOT NULL REFERENCES VKentLoans(id) ON DELETE CASCADE,
+  disbursement_date DATE NOT NULL,
+  amount NUMERIC(18,2) NOT NULL DEFAULT 0,
+  disbursement_type TEXT NOT NULL DEFAULT 'invoice_request', -- invoice_request | overdraft
+  note TEXT,
+  transaction_id INTEGER REFERENCES VKentFinanceTransactions(id) ON DELETE SET NULL,
+  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_VKentLoanDisbursements_loan ON VKentLoanDisbursements(loan_id);
+CREATE INDEX IF NOT EXISTS idx_VKentLoanDisbursements_date ON VKentLoanDisbursements(disbursement_date);
+
+-- Lịch sử trả nợ gốc / lãi / phí
+CREATE TABLE IF NOT EXISTS VKentLoanRepayments (
+  id SERIAL PRIMARY KEY,
+  loan_id INTEGER NOT NULL REFERENCES VKentLoans(id) ON DELETE CASCADE,
+  repayment_date DATE NOT NULL,
+  type TEXT NOT NULL, -- principal | interest | fee
+  amount NUMERIC(18,2) NOT NULL DEFAULT 0,
+  note TEXT,
+  transaction_id INTEGER REFERENCES VKentFinanceTransactions(id) ON DELETE SET NULL,
+  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_VKentLoanRepayments_loan ON VKentLoanRepayments(loan_id);
+CREATE INDEX IF NOT EXISTS idx_VKentLoanRepayments_date ON VKentLoanRepayments(repayment_date);
+
+-- ==================== TÀI SẢN CỐ ĐỊNH ====================
+CREATE TABLE IF NOT EXISTS VKentFixedAssets (
+  id SERIAL PRIMARY KEY,
+  code TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  value NUMERIC(18,2) NOT NULL DEFAULT 0,
+  document_type_id INTEGER REFERENCES VKentMasterCategories(id) ON DELETE SET NULL,
+  status TEXT NOT NULL DEFAULT 'owned', -- owned | mortgaged
+  location TEXT,
+  note TEXT,
+  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_VKentFixedAssets_document_type ON VKentFixedAssets(document_type_id);
+CREATE INDEX IF NOT EXISTS idx_VKentFixedAssets_status ON VKentFixedAssets(status);
+
+-- ==================== QUYỀN KHOẢN VAY / TÀI SẢN CỐ ĐỊNH ====================
+INSERT INTO permissions (name, resource, action, description) VALUES
+  ('loan.read', 'loan', 'read', 'Xem khoản vay'),
+  ('loan.create', 'loan', 'create', 'Thêm khoản vay'),
+  ('loan.update', 'loan', 'update', 'Sửa khoản vay'),
+  ('loan.delete', 'loan', 'delete', 'Xóa khoản vay'),
+  ('asset.read', 'asset', 'read', 'Xem tài sản cố định'),
+  ('asset.create', 'asset', 'create', 'Thêm tài sản cố định'),
+  ('asset.update', 'asset', 'update', 'Sửa tài sản cố định'),
+  ('asset.delete', 'asset', 'delete', 'Xóa tài sản cố định')
+ON CONFLICT (name) DO NOTHING;
+
+-- Gán quyền cho Quản trị viên / Admin hệ thống / Quản lý / Kế toán
+INSERT INTO role_permissions (role_id, permission_id, branch_id, granted_at)
+SELECT r.id, p.id, NULL, NOW()
+FROM roles r
+JOIN permissions p ON p.name IN (
+  'finance.view',
+  'loan.read', 'loan.create', 'loan.update', 'loan.delete',
+  'asset.read', 'asset.create', 'asset.update', 'asset.delete'
+)
+WHERE (r.name IN ('super_admin', 'it_admin', 'manager', 'accountant', 'ke_toan', 'ketoan', 'accounting')
+   OR r.display_name ILIKE '%kế toán%')
+  AND NOT EXISTS (
+    SELECT 1 FROM role_permissions rp
+    WHERE rp.role_id = r.id AND rp.permission_id = p.id AND rp.branch_id IS NULL
+  );
