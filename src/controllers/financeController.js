@@ -49,7 +49,7 @@ async function nextCode(kind) {
 async function getPeriodForDate(date) {
   if (!date) return null;
   const { rows } = await pool.query(
-    `SELECT * FROM VKentFinancePeriods WHERE start_date <= $1::date AND end_date >= $1::date ORDER BY id DESC LIMIT 1`,
+    `SELECT * FROM VKentFinancePeriods WHERE $1::date BETWEEN start_date AND end_date ORDER BY id DESC LIMIT 1`,
     [date]
   );
   return rows[0] || null;
