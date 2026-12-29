@@ -164,7 +164,7 @@ async function getBudget(req, res, next) {
 async function createBudget(req, res, next) {
   try {
     const { title, type, period_id, department, amount, planned_payment_date, reason, proposed_by } = req.body;
-    if (!title || !type || !period_id) return res.status(400).json({ success: false, message: 'Thiếu thông tin bắt buộc' });
+    if (!title || !type) return res.status(400).json({ success: false, message: 'Thiếu thông tin bắt buộc' });
     const period = await pool.query('SELECT status FROM VKentFinancePeriods WHERE id = $1', [period_id]);
     if (!period.rows[0]) return res.status(400).json({ success: false, message: 'Kỳ không hợp lệ' });
     if (period.rows[0].status === 'closed') return res.status(403).json({ success: false, message: 'Kỳ đã chốt, không thể tạo dự toán' });
