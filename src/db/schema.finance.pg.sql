@@ -137,6 +137,18 @@ INSERT INTO VKentMasterCategories (group_code, code, name, sort_order) VALUES
   ('duan_hopdong','HD-26-014','Hop dong so 14',2)
 ON CONFLICT DO NOTHING;
 
+-- Chứng từ đính kèm của phiếu thu/chi (loại chứng từ + link/drive)
+CREATE TABLE IF NOT EXISTS VKentFinanceTransactionAttachments (
+  id SERIAL PRIMARY KEY,
+  transaction_id INTEGER NOT NULL REFERENCES VKentFinanceTransactions(id) ON DELETE CASCADE,
+  doc_type TEXT,
+  drive_url TEXT,
+  file_name TEXT,
+  file_size BIGINT,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_vkent_tx_attachments ON VKentFinanceTransactionAttachments(transaction_id);
+
 -- Quyen theo chuc nang tai chinh
 CREATE TABLE IF NOT EXISTS user_finance_module_permissions (
   id SERIAL PRIMARY KEY,

@@ -47,11 +47,37 @@ async function nextCode(kind) {
 }
 
 async function getPeriodForDate(date) {
+  if (!date) return null;
   const { rows } = await pool.query(
-    `SELECT * FROM VKentFinancePeriods WHERE start_date <= $1 AND end_date >= $1 ORDER BY id DESC LIMIT 1`,
+    `SELECT * FROM VKentFinancePeriods WHERE start_date <= $1::date AND end_date >= $1::date ORDER BY id DESC LIMIT 1`,
     [date]
   );
   return rows[0] || null;
+}
+
+async function loadTransactionAttachments(ids) {
+  const list = (ids || []).filter(Boolean);
+  if (list.length === 0) return {};
+  const { rows } = await pool.query(
+    `SELECT * FROM VKentFinanceTransactionAttachments WHERE transaction_id = ANY($1::int[]) ORDER BY created_at ASC`,
+    [list]
+  );
+  const map = {};
+  for (const r of rows) (map[r.transaction_id] = map[r.transaction_id] || []).push(r);
+  return map;
+}
+
+async function syncTransactionAttachments(transactionId, attachments) {
+  await pool.query('DELETE FROM VKentFinanceTransactionAttachments WHERE transaction_id = $1', [transactionId]);
+  if (!Array.isArray(attachments)) return;
+  for (const a of attachments) {
+    if (!a || (!a.doc_type && !a.drive_url && !a.file_name)) continue;
+    await pool.query(
+      `INSERT INTO VKentFinanceTransactionAttachments (transaction_id, doc_type, drive_url, file_name, file_size)
+       VALUES ($1,$2,$3,$4,$5)`,
+      [transactionId, a.doc_type || null, a.drive_url || null, a.file_name || null, a.file_size || null]
+    );
+  }
 }
 
 async function requireOpenPeriod(period, res, adjustAllowed) {
@@ -288,13 +314,15 @@ async function listTransactions(req, res, next) {
     if (search) { params.push(`%${search}%`); sql += ` AND (t.code ILIKE $${params.length} OR t.title ILIKE $${params.length})`; }
     sql += ` ORDER BY t.created_at DESC`;
     const { rows } = await pool.query(sql, params);
+    const attMap = await loadTransactionAttachments(rows.map(r => r.id));
+    for (const r of rows) r.attachments = attMap[r.id] || [];
     res.json({ success: true, data: rows });
   } catch (err) { next(err); }
 }
 
 async function createTransaction(req, res, next) {
   try {
-    const { title, type, category_id, department, amount, payment_date, account_id, method, linked_budget_id, contact_name, reason, created_by } = req.body;
+    const { title, type, category_id, department, amount, payment_date, account_id, method, linked_budget_id, contact_name, reason, created_by, attachments } = req.body;
     if (!title || !type || !payment_date) return res.status(400).json({ success: false, message: 'Thiếu thông tin bắt buộc' });
     const period = await getPeriodForDate(payment_date);
     if (!period) return res.status(400).json({ success: false, message: 'Không tìm thấy kỳ kế toán cho ngày thanh toán' });
@@ -309,6 +337,7 @@ async function createTransaction(req, res, next) {
     );
     await insertSnapshot('VKentFinanceTransactionSnapshots', rows[0].id, 'create', null, rows[0], reason, req.user.id);
     await insertAuditEntry('transaction', rows[0].id, 'create', null, rows[0], reason, req.user.id);
+    await syncTransactionAttachments(rows[0].id, attachments);
     await recalcAccountBalance(account_id, period.id);
     res.status(201).json({ success: true, data: rows[0] });
   } catch (err) { next(err); }
@@ -320,6 +349,7 @@ async function updateTransaction(req, res, next) {
     const { id } = req.params;
     const { rows } = await pool.query('SELECT * FROM VKentFinanceTransactions WHERE id = $1', [id]);
     if (!rows[0]) return res.status(404).json({ success: false, message: 'Không tìm thấy phiếu thu/chi' });
+    const { attachments } = req.body;
     const period = await getPeriodForDate(req.body.payment_date || rows[0].payment_date);
     const ok = await requireOpenPeriod(period, res, req.user.isSystemUser);
     if (ok !== true) return ok;
@@ -333,6 +363,7 @@ async function updateTransaction(req, res, next) {
     const { rows: updated } = await pool.query(`UPDATE VKentFinanceTransactions SET ${setClause} WHERE id = $${setValues.length} RETURNING *`, setValues);
     await insertSnapshot('VKentFinanceTransactionSnapshots', id, 'update', before, updated[0], req.body.reason, req.user.id);
     await insertAuditEntry('transaction', id, 'update', before, updated[0], req.body.reason, req.user.id);
+    if (attachments !== undefined) await syncTransactionAttachments(id, attachments);
     const periodForRecalc = await getPeriodForDate(updated[0].payment_date);
     if (updated[0].account_id && periodForRecalc) await recalcAccountBalance(updated[0].account_id, periodForRecalc.id);
     res.json({ success: true, data: updated[0] });
