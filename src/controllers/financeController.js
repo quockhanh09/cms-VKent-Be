@@ -65,9 +65,9 @@ async function loadTransactionAttachments(ids) {
   );
   const map = {};
   for (const r of rows) (map[r.transaction_id] = map[r.transaction_id] || []).push(r);
+  for (const r of rows) (map[r.transaction_id] = map[r.transaction_id] || []).push(r);
+  return map;
 }
-
-async function syncTransactionAttachments(transactionId, attachments) {
   await pool.query('DELETE FROM VKentFinanceTransactionAttachments WHERE transaction_id = $1', [transactionId]);
   if (!Array.isArray(attachments)) return;
   for (const a of attachments) {
