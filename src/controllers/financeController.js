@@ -165,16 +165,18 @@ async function createBudget(req, res, next) {
   try {
     const { title, type, period_id, department, amount, planned_payment_date, reason, proposed_by } = req.body;
     if (!title || !type) return res.status(400).json({ success: false, message: 'Thiếu thông tin bắt buộc' });
-    const period = await pool.query('SELECT status FROM VKentFinancePeriods WHERE id = $1', [period_id]);
-    if (!period.rows[0]) return res.status(400).json({ success: false, message: 'Kỳ không hợp lệ' });
-    if (period.rows[0].status === 'closed') return res.status(403).json({ success: false, message: 'Kỳ đã chốt, không thể tạo dự toán' });
+    if (period_id) {
+      const period = await pool.query('SELECT status FROM VKentFinancePeriods WHERE id = $1', [period_id]);
+      if (!period.rows[0]) return res.status(400).json({ success: false, message: 'Kỳ không hợp lệ' });
+      if (period.rows[0].status === 'closed') return res.status(403).json({ success: false, message: 'Kỳ đã chốt, không thể tạo dự toán' });
+    }
 
     const code = await nextCode('budget');
     const now = new Date().toISOString();
     const { rows } = await pool.query(
       `INSERT INTO VKentFinanceBudgets (code, title, type, period_id, department, amount, planned_payment_date, status, proposed_by, reason, created_at, updated_at)
        VALUES ($1,$2,$3,$4,$5,$6,$7,'pending',$8,$9,$10,$10) RETURNING *`,
-      [code, title, type, period_id, department || null, amount || 0, planned_payment_date || null, proposed_by || req.user.id, reason || null, now]
+      [code, title, type, period_id || null, department || null, amount || 0, planned_payment_date || null, proposed_by || req.user.id, reason || null, now]
     );
     await insertSnapshot('VKentFinanceBudgetSnapshots', rows[0].id, 'create', null, rows[0], reason, req.user.id);
     await insertAuditEntry('budget', rows[0].id, 'create', null, rows[0], reason, req.user.id);
