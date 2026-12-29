@@ -327,7 +327,7 @@ async function createTransaction(req, res, next) {
     if (!title || !type || !payment_date) return res.status(400).json({ success: false, message: 'Thiếu thông tin bắt buộc' });
     const period = await getPeriodForDate(payment_date);
 
-    if (account_id && !isNaN(parseInt(account_id,10))) { const ar = await pool.query('SELECT id FROM VKentMasterCategories WHERE id = ', [parseInt(account_id,10)]); if (!ar.rows[0]) account_id = null; }
+
     const code = await nextCode(type === 'Thu' ? 'transactionThu' : 'transactionChi');
     const now = new Date().toISOString();
     const { rows } = await pool.query(
