@@ -176,7 +176,7 @@ async function createBudget(req, res, next) {
     const { rows } = await pool.query(
       `INSERT INTO VKentFinanceBudgets (code, title, type, period_id, department, amount, planned_payment_date, status, proposed_by, reason, created_at, updated_at)
        VALUES ($1,$2,$3,$4,$5,$6,$7,'pending',$8,$9,$10,$11) RETURNING *`,
-      [code, title, type, period_id ? parseInt(period_id, 10) : null, department || null, Number(amount) || 0, planned_payment_date || null, proposed_by || req.user.id, reason || null, now, now]
+      [code, title, type, period_id ? parseInt(period_id, 10) : null, department || null, Number(amount) || 0, planned_payment_date || null, (proposed_by && !isNaN(parseInt(proposed_by, 10))) ? parseInt(proposed_by, 10) : req.user.id, reason || null, now, now]
     );
     await insertSnapshot('VKentFinanceBudgetSnapshots', rows[0].id, 'create', null, rows[0], reason, req.user.id);
     await insertAuditEntry('budget', rows[0].id, 'create', null, rows[0], reason, req.user.id);
