@@ -6,8 +6,8 @@ const ctrl = require('../controllers/financeModulePermissionController');
 
 router.use(authenticateToken);
 
-router.get('/user/:userId', hasPermission('users.read'), ctrl.getFinanceModulePermissions);
-router.put('/user/:userId', hasPermission('users.update'), ctrl.setFinanceModulePermission);
-router.get('/matrix', hasPermission('users.read'), ctrl.getFinanceModuleMatrix);
+router.get('/user/:userId', hasPermission('users.read'), ctrl.getUserModulePermissions);
+router.put('/user/:userId', hasPermission('users.update'), ctrl.setUserModulePermission);
+router.get('/matrix', hasPermission('users.read'), ctrl.getUserModuleMatrix);
 
 module.exports = router;
