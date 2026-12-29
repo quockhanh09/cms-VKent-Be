@@ -323,7 +323,7 @@ async function listTransactions(req, res, next) {
 async function createTransaction(req, res, next) {
   try {
     let { title, type, category_id, department, amount, payment_date, account_id, method, linked_budget_id, contact_name, reason, created_by, attachments } = req.body;
-    if (category_id && isNaN(parseInt(category_id, 10))) { const cr = await pool.query('SELECT id FROM VKentMasterCategories WHERE name =  OR code =  LIMIT 1', [category_id, category_id]); category_id = cr.rows[0]?.id || null; } else if (category_id) { category_id = parseInt(category_id, 10); }
+    if (category_id && isNaN(parseInt(category_id, 10))) { const cr = await pool.query('SELECT id FROM VKentMasterCategories WHERE name = $1 OR code = $2', [category_id, category_id]); category_id = cr.rows[0]?.id || null; } else if (category_id) { category_id = parseInt(category_id, 10); }
     if (!title || !type || !payment_date) return res.status(400).json({ success: false, message: 'Thiếu thông tin bắt buộc' });
     const period = await getPeriodForDate(payment_date);
 
