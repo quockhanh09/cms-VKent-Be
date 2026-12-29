@@ -58,11 +58,11 @@ async function getPeriodForDate(date) {
 async function loadTransactionAttachments(ids) {
   const list = (ids || []).filter(Boolean);
   if (list.length === 0) return {};
+  const placeholders = list.map((_, i) => `$${i + 1}`).join(',');
   const { rows } = await pool.query(
-    `SELECT * FROM VKentFinanceTransactionAttachments WHERE transaction_id = ANY($1::int[]) ORDER BY created_at ASC`,
-    [list]
+    `SELECT * FROM VKentFinanceTransactionAttachments WHERE transaction_id IN (${placeholders}) ORDER BY created_at ASC`,
+    list
   );
-  const map = {};
   for (const r of rows) (map[r.transaction_id] = map[r.transaction_id] || []).push(r);
   return map;
 }
