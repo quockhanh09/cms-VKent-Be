@@ -182,6 +182,17 @@ async function createBudget(req, res, next) {
   } catch (err) { next(err); }
 }
 
+async function listPeriods(req, res, next) {
+  try {
+    const { rows } = await pool.query(
+      `SELECT p.id, p.code, p.name, p.status, p.start_date, p.end_date
+       FROM VKentFinancePeriods p
+       ORDER BY p.start_date DESC`
+    );
+    res.json({ success: true, data: rows });
+  } catch (err) { next(err); }
+}
+
 async function updateBudget(req, res, next) {
   try {
     if (!requireReason(req, res)) return;
@@ -1022,7 +1033,7 @@ async function deleteAsset(req, res, next) {
 }
 
 module.exports = {
-  listBudgets, getBudget, createBudget, updateBudget, approveBudget, deleteBudget, exportBudgets,
+  listBudgets, listPeriods, getBudget, createBudget, updateBudget, approveBudget, deleteBudget, exportBudgets,
   listTransactions, createTransaction, updateTransaction, deleteTransaction,
   listOpeningBalances, setOpeningBalance, closePeriod,
   listCategories, createCategory, updateCategory, deleteCategory, downloadCategory,

@@ -24,6 +24,7 @@ router.delete('/transactions/:id', hasPermission('transaction.delete'), financeC
 // Số dư đầu kỳ - cuối kỳ
 router.get('/opening-balances', hasPermission('balance.read'), financeController.listOpeningBalances);
 router.put('/opening-balances', hasPermission('balance.set'), financeController.setOpeningBalance);
+router.get('/periods', hasPermission('budget.read'), financeController.listPeriods);
 router.put('/periods/:id/close', hasPermission('period.close'), financeController.closePeriod);
 
 // Danh mục
