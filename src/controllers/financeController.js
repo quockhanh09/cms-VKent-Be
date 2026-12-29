@@ -330,7 +330,7 @@ async function createTransaction(req, res, next) {
     const now = new Date().toISOString();
     const { rows } = await pool.query(
       `INSERT INTO VKentFinanceTransactions (code, title, type, category_id, department, amount, payment_date, account_id, method, linked_budget_id, contact_name, created_by, reason, status, created_at, updated_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'completed',$14,$14) RETURNING *`,
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'completed',$14,$15) RETURNING *`,
       [code, title, type, category_id || null, department || null, amount || 0, payment_date, account_id || null, method || 'cash', linked_budget_id || null, contact_name || null, created_by || req.user.id, reason || null, now, now]
     );
     await insertSnapshot('VKentFinanceTransactionSnapshots', rows[0].id, 'create', null, rows[0], reason, req.user.id);
